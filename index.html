@@ -1,0 +1,249 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Chronicles of the Drone</title>
+    <style>
+        body, html {
+            margin: 0;
+            padding: 0;
+            width: 100%;
+            height: 100%;
+            overflow: hidden;
+            background-color: #0d1117;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+        }
+        canvas {
+            width: 100vw;
+            height: 100vh;
+            display: block;
+        }
+    </style>
+</head>
+<body>
+
+    <canvas id="gameCanvas"></canvas>
+
+    <script>
+    const canvas = document.getElementById('gameCanvas');
+    const ctx = canvas.getContext('2d');
+
+    let state = 'MENU'; 
+    let audioCtx = null;
+    let options = { brightness: 1.0, volume: 0.7 };
+
+    let player = { x: 0, y: 0, radius: 20, speed: 5, hp: 100, maxHp: 100, atk: 20, gold: 0, angle: 0 };
+    let pet = { x: 0, y: 0, radius: 10, level: 1, bonusAtk: 5 };
+
+    let roomIndex = 1;
+    let enemies = [];
+    let slashes = [];
+    let keys = {};
+    let mouse = { x: 0, y: 0 };
+
+    function initAudio() {
+        if (!audioCtx) {
+            audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+        }
+    }
+
+    function playSound(freq, type, duration) {
+        if (!audioCtx) return;
+        try {
+            let osc = audioCtx.createOscillator();
+            let gain = audioCtx.createGain();
+            osc.type = type;
+            osc.frequency.value = freq;
+            gain.gain.setValueAtTime(options.volume * 0.1, audioCtx.currentTime);
+            gain.gain.exponentialRampToValueAtTime(0.00001, audioCtx.currentTime + duration);
+            osc.connect(gain);
+            gain.connect(audioCtx.destination);
+            osc.start();
+            osc.stop(audioCtx.currentTime + duration);
+        } catch(e) {}
+    }
+
+    function resize() {
+        canvas.width = window.innerWidth;
+        canvas.height = window.innerHeight;
+        if (state === 'MENU') {
+            player.x = canvas.width / 2;
+            player.y = canvas.height / 2;
+        }
+    }
+    window.addEventListener('resize', resize);
+    resize();
+
+    window.addEventListener('keydown', (e) => {
+        keys[e.key.toLowerCase()] = true;
+        if (e.key === 'Escape' || e.key === 'Esc') {
+            if (state === 'PLAYING') state = 'PAUSE';
+            else if (state === 'PAUSE') state = 'PLAYING';
+        }
+    });
+    window.addEventListener('keyup', (e) => { keys[e.key.toLowerCase()] = false; });
+
+    function updateMousePos(clientX, clientY) {
+        const rect = canvas.getBoundingClientRect();
+        mouse.x = clientX - rect.left;
+        mouse.y = clientY - rect.top;
+    }
+
+    window.addEventListener('mousemove', (e) => { updateMousePos(e.clientX, e.clientY); });
+    window.addEventListener('touchmove', (e) => { 
+        if(e.touches && e.touches.length > 0) {
+            updateMousePos(e.touches[0].clientX, e.touches[0].clientY);
+        }
+    }, { passive: true });
+
+    function handleInteraction() {
+        initAudio();
+        if (state === 'MENU') {
+            // El botón de inicio ahora ocupa el centro dinámico de la pantalla
+            let btnX = canvas.width / 2;
+            let btnY = canvas.height / 2 + 50;
+            if (mouse.x > btnX - 150 && mouse.x < btnX + 150 && mouse.y > btnY - 30 && mouse.y < btnY + 30) {
+                generateRoom();
+                state = 'PLAYING';
+                playSound(440, 'triangle', 0.15);
+            }
+        } else if (state === 'PAUSE') {
+            let cx = canvas.width / 2;
+            if (mouse.y > 280 && mouse.y < 320) {
+                if (mouse.x > cx + 190 && mouse.x < cx + 240) options.brightness = Math.min(options.brightness + 0.1, 1.5);
+                if (mouse.x > cx - 260 && mouse.x < cx - 210) options.brightness = Math.max(options.brightness - 0.1, 0.3);
+            }
+            if (mouse.y > 360 && mouse.y < 400) {
+                if (mouse.x > cx + 190 && mouse.x < cx + 240) options.volume = Math.min(options.volume + 0.1, 1.0);
+                if (mouse.x > cx - 260 && mouse.x < cx - 210) options.volume = Math.max(options.volume - 0.1, 0.0);
+            }
+            if (mouse.x > cx - 150 && mouse.x < cx + 150 && mouse.y > 480 && mouse.y < 540) {
+                state = 'PLAYING';
+            }
+        } else if (state === 'PLAYING') {
+            executeAttack();
+        }
+    }
+
+    window.addEventListener('mousedown', handleInteraction);
+    window.addEventListener('touchstart', (e) => { 
+        if(e.touches && e.touches.length > 0) {
+            updateMousePos(e.touches[0].clientX, e.touches[0].clientY);
+        }
+        handleInteraction();
+        e.preventDefault();
+    }, { passive: false });
+
+    function generateRoom() {
+        enemies = []; slashes = [];
+        player.x = canvas.width / 2; 
+        player.y = canvas.height / 2;
+        let count = 3 + roomIndex * 2;
+        let scale = 1 + (roomIndex * 0.25);
+        for (let i = 0; i < count; i++) {
+            let side = Math.floor(Math.random() * 4);
+            let ex = 0, ey = 0;
+            if (side === 0) { ex = Math.random() * canvas.width; ey = 60; }
+            if (side === 1) { ex = canvas.width - 60; ey = Math.random() * canvas.height; }
+            if (side === 2) { ex = Math.random() * canvas.width; ey = canvas.height - 60; }
+            if (side === 3) { ex = 60; ey = Math.random() * canvas.height; }
+            enemies.push({ x: ex, y: ey, w: 30, h: 50, hp: 40 * scale, maxHp: 40 * scale, atk: 8 * scale, speed: 1.5 + (roomIndex * 0.1) });
+        }
+    }
+
+    function executeAttack() {
+        let a = Math.atan2(mouse.y - player.y, mouse.x - player.x);
+        slashes.push({ x: player.x, y: player.y, vx: Math.cos(a) * 10, vy: Math.sin(a) * 10, radius: 35, life: 15 });
+        playSound(520, 'triangle', 0.1);
+    }
+
+    function update() {
+        if (state === 'PLAYING') {
+            let mx = 0, my = 0;
+            if (keys['w'] || keys['arrowup']) my = -player.speed;
+            if (keys['s'] || keys['arrowdown']) my = player.speed;
+            if (keys['a'] || keys['arrowleft']) mx = -player.speed;
+            if (keys['d'] || keys['arrowright']) mx = player.speed;
+
+            player.x += mx; player.y += my;
+            player.x = Math.max(player.radius, Math.min(canvas.width - player.radius, player.x));
+            player.y = Math.max(player.radius, Math.min(canvas.height - player.radius, player.y));
+            player.angle = Math.atan2(mouse.y - player.y, mouse.x - player.x);
+
+            let tx = player.x - Math.cos(player.angle) * 45;
+            let ty = player.y - Math.sin(player.angle) * 45;
+            pet.x += (tx - pet.x) * 0.1;
+            pet.y += (ty - pet.y) * 0.1;
+
+            for (let i = slashes.length - 1; i >= 0; i--) {
+                let s = slashes[i];
+                s.x += s.vx; s.y += s.vy; s.life--;
+
+                for (let j = enemies.length - 1; j >= 0; j--) {
+                    let e = enemies[j];
+                    let d = Math.hypot(s.x - (e.x + 15), s.y - (e.y + 25));
+                    if (d < s.radius + 20) {
+                        e.hp -= (player.atk + (pet.level * pet.bonusAtk));
+                        playSound(180, 'sawtooth', 0.05);
+                        slashes.splice(i, 1);
+                        if (e.hp <= 0) {
+                            player.gold += Math.floor(Math.random() * 11) + 10;
+                            if (Math.random() > 0.65) { player.atk += 2; pet.level += 1; }
+                            enemies.splice(j, 1);
+                        }
+                        break;
+                    }
+                }
+                if (s && s.life <= 0) slashes.splice(i, 1);
+            }
+
+            for (let i = enemies.length - 1; i >= 0; i--) {
+                let e = enemies[i];
+                let a = Math.atan2(player.y - (e.y + 25), player.x - (e.x + 15));
+                e.x += Math.cos(a) * e.speed;
+                e.y += Math.sin(a) * e.speed;
+
+                let d = Math.hypot(player.x - (e.x + 15), player.y - (e.y + 25));
+                if (d < player.radius + 20) {
+                    player.hp -= e.atk * 0.015;
+                    if (player.hp <= 0) { player.hp = player.maxHp; generateRoom(); }
+                }
+            }
+
+            if (enemies.length === 0) {
+                roomIndex++;
+                if (roomIndex >= 60) {
+                    alert("¡GOTY ABSOLUTO COMPLETADO!");
+                    roomIndex = 1; state = 'MENU';
+                } else { generateRoom(); }
+            }
+        }
+    }
+
+    function draw() {
+        // Fondo azul espacial profundo para asegurar que el canvas pinta de inmediato
+        ctx.fillStyle = '#0b0e14';
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+        ctx.strokeStyle = '#1a2333';
+        ctx.lineWidth = 1;
+        for (let i = 0; i < canvas.width; i += 80) { ctx.beginPath(); ctx.moveTo(i, 0); ctx.lineTo(i, canvas.height); ctx.stroke(); }
+        for (let j = 0; j < canvas.height; j += 80) { ctx.beginPath(); ctx.moveTo(0, j); ctx.lineTo(canvas.width, j); ctx.stroke(); }
+
+        let cx = canvas.width / 2;
+
+        if (state === 'MENU') {
+            ctx.fillStyle = '#66fcf1'; ctx.font = 'bold 42px sans-serif'; ctx.textAlign = 'center';
+            ctx.fillText('CHRONICLES OF THE DRONE', cx, 220);
+            ctx.fillStyle = '#c5a059'; ctx.font = '20px sans-serif';
+            ctx.fillText('Acción y Aventura 2D Avanzada', cx, 270);
+            
+            ctx.fillStyle = '#1f2833'; ctx.fillRect(cx - 150, canvas.height / 2 + 20, 300, 60);
+            ctx.strokeStyle = '#66fcf1'; ctx.strokeRect(cx - 150, canvas.height / 2 + 20, 300, 60);
+            ctx.fillStyle = '#fff'; ctx.font = 'bold 22px sans-serif';
+            ctx.fillText('INICIAR JUEGO', cx, canvas.height / 2 + 58);
+        } else {
+enemies.forEach(e => {ctx.fillStyle = '#ff3333'; ctx.fillRect(e.x, e.y, e.w, e.h);ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.arc(e.x + 15, e.y + 15, 4, 0, Math.PI * 2); ctx.fill();ctx.fillStyle = '#222'; ctx.fillRect(e.x - 5, e.y - 12, 40, 5);ctx.fillStyle = '#ff0000'; ctx.fillRect(e.x - 5, e.y - 12, (e.hp / e.maxHp) * 40, 5);});ctx.fillStyle = '#ffd700'; ctx.beginPath(); ctx.arc(pet.x, pet.y, pet.radius, 0, Math.PI * 2); ctx.fill();slashes.forEach(s => {ctx.fillStyle = 'rgba(255, 255, 255, 0.6)'; ctx.beginPath(); ctx.arc(s.x, s.y, s.radius, 0, Math.PI * 2); ctx.fill();});ctx.save(); ctx.translate(player.x, player.y); ctx.rotate(player.angle);ctx.fillStyle = '#00ffcc'; ctx.beginPath(); ctx.arc(0, 0, player.radius, 0, Math.PI * 2); ctx.fill();ctx.fillStyle = '#111'; ctx.beginPath(); ctx.arc(12, 0, 6, 0, Math.PI * 2); ctx.fill(); ctx.restore();ctx.fillStyle = 'rgba(11, 12, 16, 0.9)'; ctx.fillRect(20, 20, canvas.width - 40, 50);ctx.fillStyle = '#66fcf1'; ctx.font = 'bold 16px monospace'; ctx.textAlign = 'left';ctx.fillText(SALA: ${roomIndex} | ENERGÍA: ${Math.max(0, Math.round(player.hp))}% | ATAQUE: ${player.atk} | ORO: ${player.gold} | MASCOTA LVL: ${pet.level}, 40, 51);if (state === 'PAUSE') {ctx.fillStyle = 'rgba(0, 0, 0, 0.85)'; ctx.fillRect(0, 0, canvas.width, canvas.height);ctx.fillStyle = '#ff4136'; ctx.font = 'bold 42px sans-serif'; ctx.textAlign = 'center';ctx.fillText('JUEGO EN PAUSA', cx, 160);ctx.fillStyle = '#fff'; ctx.font = '22px sans-serif';ctx.fillText('Brillo Pantalla: ' + Math.round(options.brightness * 100) + '%  [- / +]', cx, 300);ctx.fillText('Volumen Audio: ' + Math.round(options.volume * 100) + '%  [- / +]', cx, 380);ctx.fillStyle = '#2ecc40'; ctx.fillRect(cx - 150, 480, 300, 60);ctx.fillStyle = '#fff'; ctx.font = 'bold 20px sans-serif';ctx.fillText('REANUDAR PARTIDA', cx, 516);}}if (options.brightness !== 1.0) {ctx.fillStyle = rgba(0,0,0,${Math.max(0, 1 - options.brightness)});ctx.fillRect(0, 0, canvas.width, canvas.height);}}function loop() {update();draw();requestAnimationFrame(loop);}loop();
